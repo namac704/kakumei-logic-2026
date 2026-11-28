@@ -1,17 +1,28 @@
 <!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>革命ロジック2026</title><link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon-v3.png"><link rel="icon" href="icon-192-v3.png"><link rel="manifest" href="manifest-v3.json"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#f5f2eb"><style>html,body{margin:0;width:100%;height:100%;background:#f5f2eb}body{box-sizing:border-box;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}iframe{display:block;border:0;width:100%;height:100%}#notice{position:fixed;top:env(safe-area-inset-top);left:0;right:0;text-align:center;background:#fff0a1;color:#222;font:12px sans-serif;padding:4px;z-index:1}#notice[hidden]{display:none}</style></head><body><iframe id="app" title="スライダータイムテーブル"></iframe><div id="notice" hidden>最新版を確認できません。保存済みの情報を表示しています。</div><noscript>JavaScriptを有効にしてください。</noscript><script>
 const frame=document.getElementById('app'),notice=document.getElementById('notice');
-const CACHE='kakumei-2026-offline-1', KEY='kakumei-2026-release-1';
-const initial={app:'app-v14.html',data:'schedule-d002.json',dataVersion:'D002',appVersion:'v14'};
-let started=false,current=null,selected=null,pending=null,ready=false,busy=false,lastData=null,failed=false;
+const CACHE='kakumei-2026-offline-2', KEY='kakumei-2026-release-1';
+const initial={app:'app-v15.html',data:'schedule-d002.json',dataVersion:'D002',appVersion:'v15'};
+let started=false,current=null,selected=null,pending=null,ready=false,busy=false,lastData=null,failed=false,cached=false,cacheError=false;
 function send(d){if(ready)frame.contentWindow.postMessage(d,location.origin)}
-function status(f){failed=f;notice.hidden=!f;send({type:'status',offline:f})}
+function status(f){failed=f;notice.hidden=!f;send({type:'status',offline:f,cached,cacheError})}
 function valid(m,d){return m&&/^app-v\d+\.html$/.test(m.app)&&/^schedule-d\d+\.json$/.test(m.data)&&/^D\d+$/.test(m.dataVersion)&&d&&d.version===m.dataVersion&&Array.isArray(d.venues)&&d.venues.length===11&&d.venues.every(v=>typeof v.name==='string'&&Array.isArray(v.slots)&&v.slots.every(s=>Array.isArray(s)&&s.length===3&&Number.isFinite(s[0])&&Number.isFinite(s[1])&&typeof s[2]==='string'));}
 function show(m,d){if(d)pending={type:'schedule',version:d.version,venues:d.venues};if(current!==m.app){ready=false;lastData=null;current=m.app;frame.src=m.app+(selected===null?'':'?t='+encodeURIComponent(selected));}else if(d&&lastData!==d.version)send(pending);}
-window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==frame.contentWindow||!e.data)return;const d=e.data;if((d.type==='time'||d.type==='ready')&&Number.isFinite(d.t))selected=d.t;if(d.type==='ready'){ready=true;if(pending)send(pending);send({type:'status',offline:failed})}if(d.type==='applied')lastData=d.version;});
+window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==frame.contentWindow||!e.data)return;const d=e.data;if((d.type==='time'||d.type==='ready')&&Number.isFinite(d.t))selected=d.t;if(d.type==='ready'){ready=true;if(pending)send(pending);send({type:'status',offline:failed,cached,cacheError})}if(d.type==='applied')lastData=d.version;});
 async function network(file,fresh=false){const u=new URL(file,location.href);if(fresh)u.searchParams.set('_',Date.now());const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),8000);try{const r=await fetch(u,{cache:fresh?'no-store':'default',signal:ctl.signal});if(!r.ok)throw Error('HTTP '+r.status);return r;}finally{clearTimeout(timer)}}
 async function save(m,d){if(!('caches' in window))return;const c=await caches.open(CACHE);const u=new URL(m.app,location.href);if(!await c.match(u)){const r=await network(m.app);await c.put(u,r);}await c.put(new URL('offline-release.json',location.href),new Response(JSON.stringify({m,d}),{headers:{'Content-Type':'application/json'}}));try{localStorage.setItem(KEY,JSON.stringify({m,d}))}catch(e){}}
+let setup;
+async function prepare(m,d){
+ if(!setup)throw Error('Service Worker unavailable');
+ await setup;
+ const c=await caches.open(CACHE),root=new URL('./',location.href), index=new URL('index.html',root);
+ const response=await network('index.html',true);await c.put(index,response.clone());await c.put(root,response);
+ const dataURL=new URL(m.data,root);await c.put(dataURL,new Response(JSON.stringify(d),{headers:{'Content-Type':'application/json'}}));
+ const deadline=Date.now()+15000;while(!navigator.serviceWorker.controller&&Date.now()<deadline)await new Promise(r=>setTimeout(r,200));
+ if(!navigator.serviceWorker.controller)throw Error('Service Worker not controlling page');
+ for(const u of [root,index,new URL(m.app,root),dataURL])if(!await c.match(u))throw Error('Missing '+u);
+}
 async function restore(){let x;try{const c=await caches.open(CACHE),r=await c.match(new URL('offline-release.json',location.href));if(r)x=await r.json();}catch(e){}if(!x)try{x=JSON.parse(localStorage.getItem(KEY))}catch(e){}if(x&&valid(x.m,x.d))show(x.m,x.d);else show(initial,null);}
-async function check(){if(!started||busy)return;busy=true;try{const m=await (await network('latest.json',true)).json();if(!m||!/^app-v\d+\.html$/.test(m.app)||!/^schedule-d\d+\.json$/.test(m.data))throw Error('Invalid release');const d=await (await network(m.data)).json();if(!valid(m,d))throw Error('Invalid data');try{await save(m,d)}catch(e){console.warn('Offline save failed',e)}show(m,d);status(false);}catch(e){status(true)}finally{busy=false}}
-(async()=>{await restore();started=true;if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(e=>console.warn('Offline setup failed',e));}check();})();
+async function check(){if(!started||busy)return;busy=true;try{const m=await (await network('latest.json',true)).json();if(!m||!/^app-v\d+\.html$/.test(m.app)||!/^schedule-d\d+\.json$/.test(m.data))throw Error('Invalid release');const d=await (await network(m.data)).json();if(!valid(m,d))throw Error('Invalid data');try{await save(m,d);await prepare(m,d);cached=true;cacheError=false}catch(e){cached=false;cacheError=true;console.warn('Offline save failed',e)}show(m,d);status(false);}catch(e){status(true)}finally{busy=false}}
+(async()=>{await restore();started=true;if('serviceWorker' in navigator){setup=navigator.serviceWorker.register('sw.js',{scope:'./',updateViaCache:'none'});setup.catch(e=>console.warn('Offline setup failed',e));}check();})();
 window.addEventListener('pageshow',check);window.addEventListener('focus',check);window.addEventListener('online',check);window.addEventListener('offline',()=>status(true));document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()});setInterval(()=>{if(!document.hidden)check()},60000);
 </script></body></html>
