@@ -1,6 +1,6 @@
 const CACHE='kakumei-2026-offline-1';
 const ROOT=new URL('./',self.location.href), url=f=>new URL(f,ROOT).href;
-const CORE=['index.html','app-v13.html','schedule-d002.json','manifest-v3.json','apple-touch-icon-v3.png','icon-192-v3.png','icon-512-v3.png'];
+const CORE=['index.html','app-v14.html','schedule-d002.json','manifest-v3.json','apple-touch-icon-v3.png','icon-192-v3.png','icon-512-v3.png'];
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(CACHE);await c.addAll(CORE.map(f=>new Request(url(f),{cache:'reload'})));await self.skipWaiting()})()));
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 async function root(req){const c=await caches.open(CACHE),ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),5000);try{const r=await fetch(req,{cache:'no-store',signal:ctl.signal});if(!r.ok)throw Error('HTTP');await c.put(url('index.html'),r.clone());return r;}catch(e){return await c.match(url('index.html'))||Response.error();}finally{clearTimeout(timer)}}
